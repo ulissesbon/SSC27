@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Xcode user data
+xcuserdata/
+*.xcuserstate
+
+# Build files
+build/
+DerivedData/
+.build/
+*.xcresult
+
+# Local workspace backups
+*.xcworkspace.backup/
