@@ -17,7 +17,11 @@ struct ImmersiveView: View {
     @State private var triangleSound: AudioFileResource? = nil
     @State private var isTouchingTriangle = false
     @State private var initialStickOrientation: simd_quatf? = nil
-
+    
+    @State private var initialTrianglePosition: SIMD3<Float>? = nil
+    @State private var initialTriangleOrientation: simd_quatf? = nil
+    @State private var triangleEntity = makeTriangle()
+    
     var body: some View {
         RealityView { content in
             let instruments = Entity()
@@ -27,7 +31,7 @@ struct ImmersiveView: View {
             stick.position = [0.15, 1.2, -0.6]
             instruments.addChild(stick)
             
-            let triangle = makeTriangle()
+            let triangle = triangleEntity
             triangle.position = [-0.15, 1.2, -0.6]
             instruments.addChild(triangle)
             
@@ -111,6 +115,7 @@ struct ImmersiveView: View {
                     isTouchingTriangle = false
                 }
         )
+        .simultaneousGesture(triangleDragGesture)
         .onChange(of: appModel.isDamped) { _, isDamped in
             if isDamped {
                 dampActiveSounds()
@@ -125,7 +130,60 @@ struct ImmersiveView: View {
             initialStickPosition = nil
             initialStickOrientation = nil
             isTouchingTriangle = false
+            initialTrianglePosition = nil
+            initialTriangleOrientation = nil
         }
+    }
+    
+    private var triangleDragGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .targetedToEntity(triangleEntity)
+            .onChanged { value in
+                guard let triangle = instrumentRoot(for: value.entity),
+                      triangle.name == "Triangle",
+                      let group = triangle.parent else {
+                    return
+                }
+                
+                let initialPosition = initialTrianglePosition
+                ?? triangle.position(relativeTo: group)
+                
+                initialTrianglePosition = initialPosition
+                
+                let start = value.convert(
+                    value.startLocation3D,
+                    from: .local,
+                    to: group
+                )
+                
+                let current = value.convert(
+                    value.location3D,
+                    from: .local,
+                    to: group
+                )
+                
+                let targetPosition = initialPosition + current - start
+                triangle.setPosition(targetPosition, relativeTo: group)
+            }
+            .onEnded { _ in
+                initialTrianglePosition = nil
+                initialTriangleOrientation = nil
+            }
+    }
+    
+    private func instrumentRoot(for entity: Entity) -> Entity? {
+        var candidate: Entity? = entity
+        
+        while let current = candidate {
+            if current.name == "Stick"
+                || current.name == "Triangle" {
+                return current
+            }
+            
+            candidate = current.parent
+        }
+        
+        return nil
     }
     
     private func playTriangleSound(

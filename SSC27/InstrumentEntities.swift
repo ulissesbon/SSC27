@@ -47,6 +47,8 @@ func makeTriangle() -> Entity {
     let triangle = Entity()
     triangle.name = "Triangle"
     
+    triangle.components.set(InputTargetComponent())
+    
     let material = SimpleMaterial(
         color: .yellow,
         roughness: 0.6,
