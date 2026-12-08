@@ -114,15 +114,17 @@ func makeTriangle() -> Entity {
 }
 
 @MainActor
-func moveStick(_ stick: Entity, to targetPosition: SIMD3<Float>, relativeTo group: Entity){
+func moveStick(
+    _ stick: Entity,
+    to targetPosition: SIMD3<Float>,
+    relativeTo group: Entity
+) -> Bool? {
     guard let scene = stick.scene,
-          let shape = stick.components[CollisionComponent.self]?.shapes.first else { return }
+          let shape = stick.components[CollisionComponent.self]?.shapes.first else { return nil }
     
     let startPosition = stick.position(relativeTo: group)
-    let offset = targetPosition - startPosition
-    let distance = simd_length(offset)
     
-    guard distance > 0.00001 else { return }
+    guard simd_distance(startPosition, targetPosition) > 0.00001 else { return nil }
     
     let orientation = stick.orientation(relativeTo: group)
     
@@ -144,10 +146,10 @@ func moveStick(_ stick: Entity, to targetPosition: SIMD3<Float>, relativeTo grou
         "| target:", targetPosition
     )
     
-    if let hit {
-        print("Movement blocked by:", hit.entity.name)
-        return
+    if hit != nil {
+        return true
     }
 
     stick.setPosition(targetPosition, relativeTo: group)
+    return false
 }

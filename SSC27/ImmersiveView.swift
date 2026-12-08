@@ -10,6 +10,8 @@ import RealityKit
 
 struct ImmersiveView: View {
     @State private var initialStickPosition: SIMD3<Float>? = nil
+    @State private var triangleSound: AudioFileResource? = nil
+    @State private var isTouchingTriangle = false
 
     var body: some View {
         RealityView { content in
@@ -23,6 +25,15 @@ struct ImmersiveView: View {
             let triangle = makeTriangle()
             triangle.position = [-0.15, 1.2, -0.6]
             instruments.addChild(triangle)
+            
+            triangle.components.set(SpatialAudioComponent(gain: -6))
+            
+            do {
+                triangleSound = try await AudioFileResource(named: "triangle-hit.wav")
+                print("Triangle sound loaded")
+            } catch {
+                print("Failed to load triangle sound: ", error)
+            }
         }
         .gesture(
             DragGesture()
@@ -50,14 +61,22 @@ struct ImmersiveView: View {
                     let offset = gestureCurrent - gestureStart
                     let targetPosition = initialPosition + offset
                     
-                    moveStick(
+                    guard let didHitTriangle = moveStick(
                         value.entity,
                         to: targetPosition,
                         relativeTo: group
-                    )
+                    ) else { return }
+                    
+                    if didHitTriangle && !isTouchingTriangle,
+                       let triangleSound,
+                       let triangle = group.findEntity(named: "Triangle") {
+                        triangle.playAudio(triangleSound)
+                    }
+                    isTouchingTriangle = didHitTriangle
                 }
                 .onEnded{ _ in
                     initialStickPosition = nil
+                    isTouchingTriangle = false
                 }
         )
     }
