@@ -9,6 +9,9 @@ import SwiftUI
 import RealityKit
 
 struct ImmersiveView: View {
+    @Environment(AppModel.self) private var appModel
+    
+    @State private var playbackControllers: [AudioPlaybackController] = []
     @State private var initialStickPosition: SIMD3<Float>? = nil
     @State private var triangleSound: AudioFileResource? = nil
     @State private var isTouchingTriangle = false
@@ -70,7 +73,7 @@ struct ImmersiveView: View {
                     if didHitTriangle && !isTouchingTriangle,
                        let triangleSound,
                        let triangle = group.findEntity(named: "Triangle") {
-                        triangle.playAudio(triangleSound)
+                        playTriangleSound(on: triangle, resource: triangleSound)
                     }
                     isTouchingTriangle = didHitTriangle
                 }
@@ -79,6 +82,40 @@ struct ImmersiveView: View {
                     isTouchingTriangle = false
                 }
         )
+        .onChange(of: appModel.isDamped) { _, isDamped in
+            if isDamped {
+                dampActiveSounds()
+            }
+        }
+        .onDisappear {
+            for controller in playbackControllers{
+                controller.stop()
+            }
+            
+            playbackControllers.removeAll()
+            initialStickPosition = nil
+            isTouchingTriangle = false
+        }
+    }
+    
+    private func playTriangleSound(
+        on triangle: Entity,
+        resource: AudioFileResource
+    ) {
+        playbackControllers.removeAll { !$0.isPlaying }
+        
+        let controller = triangle.playAudio(resource)
+        playbackControllers.append(controller)
+        
+        if appModel.isDamped {
+            controller.fade(to: -.infinity, duration: 0.12)
+        }
+    }
+    
+    private func dampActiveSounds() {
+        for controller in playbackControllers where controller.isPlaying {
+            controller.fade(to: -.infinity, duration: 0.06)
+        }
     }
 }
 

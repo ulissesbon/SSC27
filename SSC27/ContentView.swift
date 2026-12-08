@@ -9,6 +9,7 @@ import SwiftUI
 import RealityKit
 
 struct ContentView: View {
+    @Environment(AppModel.self) private var appModel
 
     var body: some View {
         VStack(spacing: 20) {
@@ -16,6 +17,13 @@ struct ContentView: View {
                 .font(.largeTitle)
             
             ToggleImmersiveSpaceButton()
+            
+            Button {
+                appModel.isDamped.toggle()
+            } label: {
+                Text(appModel.isDamped ? "Release triangle" : "Damp triangle")
+            }
+            .disabled(appModel.immersiveSpaceState != .open)
         }
         .padding(32)
     }
