@@ -7,6 +7,7 @@
 
 import SwiftUI
 import RealityKit
+import simd
 
 struct ImmersiveView: View {
     @Environment(AppModel.self) private var appModel
@@ -15,6 +16,7 @@ struct ImmersiveView: View {
     @State private var initialStickPosition: SIMD3<Float>? = nil
     @State private var triangleSound: AudioFileResource? = nil
     @State private var isTouchingTriangle = false
+    @State private var initialStickOrientation: simd_quatf? = nil
 
     var body: some View {
         RealityView { content in
@@ -39,15 +41,18 @@ struct ImmersiveView: View {
             }
         }
         .gesture(
-            DragGesture()
+            DragGesture(minimumDistance: 0)
                 .targetedToAnyEntity()
                 .onChanged { value in
                     guard value.entity.name == "Stick",
                           let group = value.entity.parent else { return }
                     
-                    let initialPosition = initialStickPosition ?? value.entity.position
+                    let initialPosition = initialStickPosition ?? value.entity.position(relativeTo: group)
+                    
+                    let initialOrientation = initialStickOrientation ?? value.entity.orientation(relativeTo: group)
                     
                     initialStickPosition = initialPosition
+                    initialStickOrientation = initialOrientation
                     
                     let gestureStart = value.convert(
                         value.startLocation3D,
@@ -61,12 +66,35 @@ struct ImmersiveView: View {
                         to: group
                     )
                     
-                    let offset = gestureCurrent - gestureStart
-                    let targetPosition = initialPosition + offset
+                    var rotationDelta = simd_quatf(angle: 0, axis: [0, 1, 0])
+                    
+                    if let startoPose = value.startInputDevicePose3D,
+                       let currentPose = value.inputDevicePose3D {
+                        let startRotation = value.convert(
+                            startoPose.rotation,
+                            from: .local,
+                            to: group
+                        )
+                        
+                        let currentRotation = value.convert(
+                            currentPose.rotation,
+                            from: .local,
+                            to: group
+                        )
+                        
+                        rotationDelta = simd_normalize(currentRotation * startRotation.inverse)
+                    }
+                    
+                    let gripOffset = initialPosition - gestureStart
+                    
+                    let targetPosition = gestureCurrent + rotationDelta.act(gripOffset)
+                    
+                    let targetOrientation = simd_normalize(rotationDelta * initialOrientation)
                     
                     guard let didHitTriangle = moveStick(
                         value.entity,
                         to: targetPosition,
+                        orientation: targetOrientation,
                         relativeTo: group
                     ) else { return }
                     
@@ -79,6 +107,7 @@ struct ImmersiveView: View {
                 }
                 .onEnded{ _ in
                     initialStickPosition = nil
+                    initialStickOrientation = nil
                     isTouchingTriangle = false
                 }
         )
@@ -94,6 +123,7 @@ struct ImmersiveView: View {
             
             playbackControllers.removeAll()
             initialStickPosition = nil
+            initialStickOrientation = nil
             isTouchingTriangle = false
         }
     }

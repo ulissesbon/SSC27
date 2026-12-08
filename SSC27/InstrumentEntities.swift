@@ -117,23 +117,30 @@ func makeTriangle() -> Entity {
 func moveStick(
     _ stick: Entity,
     to targetPosition: SIMD3<Float>,
+    orientation targetOrientation: simd_quatf,
     relativeTo group: Entity
 ) -> Bool? {
     guard let scene = stick.scene,
           let shape = stick.components[CollisionComponent.self]?.shapes.first else { return nil }
     
     let startPosition = stick.position(relativeTo: group)
+    let startOrientation = stick.orientation(relativeTo: group)
     
-    guard simd_distance(startPosition, targetPosition) > 0.00001 else { return nil }
+    let positionChanged = simd_distance(startPosition, targetPosition) > 0.00001
+    let rotationAligment = abs(
+        simd_dot(startOrientation.vector, targetOrientation.vector)
+    )
     
-    let orientation = stick.orientation(relativeTo: group)
+    let orientationChanged = rotationAligment < 0.999999
+    
+    guard positionChanged || orientationChanged else { return nil }
     
     let hit = scene.convexCast(
         convexShape: shape,
         fromPosition: startPosition,
-        fromOrientation: orientation,
+        fromOrientation: startOrientation,
         toPosition: targetPosition,
-        toOrientation: orientation,
+        toOrientation: targetOrientation,
         query: .nearest,
         mask: CollisionGroups.triangle,
         relativeTo: group
@@ -149,7 +156,9 @@ func moveStick(
     if hit != nil {
         return true
     }
-
+    
     stick.setPosition(targetPosition, relativeTo: group)
+    stick.setOrientation(targetOrientation, relativeTo: group)
+    
     return false
 }
