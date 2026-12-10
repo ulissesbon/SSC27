@@ -12,6 +12,16 @@ import simd
 struct ImmersiveView: View {
     @Environment(AppModel.self) private var appModel
     
+    private struct GrabState {
+        let instrument: Entity
+
+        let initialPosition: SIMD3<Float>
+        let initialOrientation: simd_quatf
+
+        let initialGripPosition: SIMD3<Float>
+        let initialGripOrientation: simd_quatf?
+    }
+    
     @State private var playbackControllers: [AudioPlaybackController] = []
     @State private var initialStickPosition: SIMD3<Float>? = nil
     @State private var triangleSound: AudioFileResource? = nil
@@ -22,17 +32,20 @@ struct ImmersiveView: View {
     @State private var initialTriangleOrientation: simd_quatf? = nil
     @State private var triangleEntity = makeTriangle()
     
+    @State private var activeGrabs:
+        [SpatialEventCollection.Event.ID: GrabState] = [:]
+    
     var body: some View {
         RealityView { content in
             let instruments = Entity()
             content.add(instruments)
             
             let stick = makeStick()
-            stick.position = [0.15, 1.2, -0.6]
+            stick.position = [0.15, 1.2, -0.35]
             instruments.addChild(stick)
             
             let triangle = triangleEntity
-            triangle.position = [-0.15, 1.2, -0.6]
+            triangle.position = [-0.15, 1.2, -0.35]
             instruments.addChild(triangle)
             
             triangle.components.set(SpatialAudioComponent(gain: -6))
@@ -150,6 +163,11 @@ struct ImmersiveView: View {
                 
                 initialTrianglePosition = initialPosition
                 
+                let initialOrientation = initialTriangleOrientation
+                    ?? triangle.orientation(relativeTo: group)
+
+                initialTriangleOrientation = initialOrientation
+                
                 let start = value.convert(
                     value.startLocation3D,
                     from: .local,
@@ -162,8 +180,35 @@ struct ImmersiveView: View {
                     to: group
                 )
                 
-                let targetPosition = initialPosition + current - start
+                var rotationDelta = simd_quatf(angle: 0, axis: [0, 1, 0])
+
+                if let startPose = value.startInputDevicePose3D,
+                   let currentPose = value.inputDevicePose3D {
+                    let startRotation = value.convert(
+                        startPose.rotation,
+                        from: .local,
+                        to: group
+                    )
+
+                    let currentRotation = value.convert(
+                        currentPose.rotation,
+                        from: .local,
+                        to: group
+                    )
+
+                    rotationDelta = simd_normalize(
+                        currentRotation * startRotation.inverse
+                    )
+                }
+
+                let gripOffset = initialPosition - start
+                let targetPosition = current + rotationDelta.act(gripOffset)
+                let targetOrientation = simd_normalize(
+                    rotationDelta * initialOrientation
+                )
+
                 triangle.setPosition(targetPosition, relativeTo: group)
+                triangle.setOrientation(targetOrientation, relativeTo: group)
             }
             .onEnded { _ in
                 initialTrianglePosition = nil
