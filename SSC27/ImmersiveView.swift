@@ -30,22 +30,25 @@ struct ImmersiveView: View {
     
     @State private var initialTrianglePosition: SIMD3<Float>? = nil
     @State private var initialTriangleOrientation: simd_quatf? = nil
+    @State private var stickEntity = makeStick()
     @State private var triangleEntity = makeTriangle()
     
     @State private var activeGrabs:
         [SpatialEventCollection.Event.ID: GrabState] = [:]
+    @State private var seenGrabEvents:
+        Set<SpatialEventCollection.Event.ID> = []
     
     var body: some View {
         RealityView { content in
             let instruments = Entity()
             content.add(instruments)
             
-            let stick = makeStick()
-            stick.position = [0.15, 1.2, -0.35]
+            let stick = stickEntity
+            stick.position = [0.15, 1.2, -0.45]
             instruments.addChild(stick)
             
             let triangle = triangleEntity
-            triangle.position = [-0.15, 1.2, -0.35]
+            triangle.position = [-0.15, 1.2, -0.45]
             instruments.addChild(triangle)
             
             triangle.components.set(SpatialAudioComponent(gain: -6))
@@ -57,78 +60,7 @@ struct ImmersiveView: View {
                 print("Failed to load triangle sound: ", error)
             }
         }
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .targetedToAnyEntity()
-                .onChanged { value in
-                    guard value.entity.name == "Stick",
-                          let group = value.entity.parent else { return }
-                    
-                    let initialPosition = initialStickPosition ?? value.entity.position(relativeTo: group)
-                    
-                    let initialOrientation = initialStickOrientation ?? value.entity.orientation(relativeTo: group)
-                    
-                    initialStickPosition = initialPosition
-                    initialStickOrientation = initialOrientation
-                    
-                    let gestureStart = value.convert(
-                        value.startLocation3D,
-                        from: .local,
-                        to: group
-                    )
-                    
-                    let gestureCurrent = value.convert(
-                        value.location3D,
-                        from: .local,
-                        to: group
-                    )
-                    
-                    var rotationDelta = simd_quatf(angle: 0, axis: [0, 1, 0])
-                    
-                    if let startoPose = value.startInputDevicePose3D,
-                       let currentPose = value.inputDevicePose3D {
-                        let startRotation = value.convert(
-                            startoPose.rotation,
-                            from: .local,
-                            to: group
-                        )
-                        
-                        let currentRotation = value.convert(
-                            currentPose.rotation,
-                            from: .local,
-                            to: group
-                        )
-                        
-                        rotationDelta = simd_normalize(currentRotation * startRotation.inverse)
-                    }
-                    
-                    let gripOffset = initialPosition - gestureStart
-                    
-                    let targetPosition = gestureCurrent + rotationDelta.act(gripOffset)
-                    
-                    let targetOrientation = simd_normalize(rotationDelta * initialOrientation)
-                    
-                    guard let didHitTriangle = moveStick(
-                        value.entity,
-                        to: targetPosition,
-                        orientation: targetOrientation,
-                        relativeTo: group
-                    ) else { return }
-                    
-                    if didHitTriangle && !isTouchingTriangle,
-                       let triangleSound,
-                       let triangle = group.findEntity(named: "Triangle") {
-                        playTriangleSound(on: triangle, resource: triangleSound)
-                    }
-                    isTouchingTriangle = didHitTriangle
-                }
-                .onEnded{ _ in
-                    initialStickPosition = nil
-                    initialStickOrientation = nil
-                    isTouchingTriangle = false
-                }
-        )
-        .simultaneousGesture(triangleDragGesture)
+        .gesture(instrumentGesture)
         .onChange(of: appModel.isDamped) { _, isDamped in
             if isDamped {
                 dampActiveSounds()
@@ -138,6 +70,9 @@ struct ImmersiveView: View {
             for controller in playbackControllers{
                 controller.stop()
             }
+            
+            activeGrabs.removeAll()
+            seenGrabEvents.removeAll()
             
             playbackControllers.removeAll()
             initialStickPosition = nil
@@ -214,6 +149,155 @@ struct ImmersiveView: View {
                 initialTrianglePosition = nil
                 initialTriangleOrientation = nil
             }
+    }
+    
+    private var instrumentGesture: some Gesture {
+        SpatialEventGesture()
+            .targetedToAnyEntity()
+            .onChanged { value in
+                for event in value.gestureValue {
+                    switch event.phase {
+                    case .active:
+                        if seenGrabEvents.insert(event.id).inserted {
+                            beginGrab(for: event, value: value)
+                        }
+
+                        updateGrab(for: event, value: value)
+
+                    case .ended, .cancelled:
+                        if let grab = activeGrabs.removeValue(
+                            forKey: event.id
+                        ), grab.instrument === stickEntity {
+                            isTouchingTriangle = false
+                        }
+
+                        seenGrabEvents.remove(event.id)
+
+                    @unknown default:
+                        break
+                    }
+                }
+            }
+            .onEnded { _ in
+                activeGrabs.removeAll()
+                seenGrabEvents.removeAll()
+                isTouchingTriangle = false
+            }
+    }
+    
+    private func beginGrab(
+        for event: SpatialEventCollection.Event,
+        value: EntityTargetValue<SpatialEventCollection>
+    ) {
+        guard event.phase == .active,
+              event.kind == .directPinch,
+              activeGrabs[event.id] == nil,
+              let target = event.targetedEntity,
+              let instrument = instrumentRoot(for: target),
+              let group = instrument.parent else {
+            return
+        }
+
+        guard !activeGrabs.values.contains(where: {
+            $0.instrument === instrument
+        }) else {
+            return
+        }
+
+        let gripPosition = value.convert(
+            event.location3D,
+            from: .local,
+            to: group
+        )
+
+        let gripOrientation: simd_quatf? =
+            event.inputDevicePose.map { pose in
+                value.convert(
+                    pose.pose3D.rotation,
+                    from: .local,
+                    to: group
+                )
+            }
+
+        activeGrabs[event.id] = GrabState(
+            instrument: instrument,
+            initialPosition: instrument.position(relativeTo: group),
+            initialOrientation: instrument.orientation(relativeTo: group),
+            initialGripPosition: gripPosition,
+            initialGripOrientation: gripOrientation
+        )
+    }
+    
+    private func updateGrab(
+        for event: SpatialEventCollection.Event,
+        value: EntityTargetValue<SpatialEventCollection>
+    ) {
+        guard event.phase == .active,
+              let grab = activeGrabs[event.id],
+              let group = grab.instrument.parent else {
+            return
+        }
+
+        let currentGripPosition = value.convert(
+            event.location3D,
+            from: .local,
+            to: group
+        )
+
+        var rotationDelta = simd_quatf(angle: 0, axis: [0, 1, 0])
+
+        if let initialRotation = grab.initialGripOrientation,
+           let currentPose = event.inputDevicePose {
+            let currentRotation = value.convert(
+                currentPose.pose3D.rotation,
+                from: .local,
+                to: group
+            )
+
+            rotationDelta = simd_normalize(
+                currentRotation * initialRotation.inverse
+            )
+        }
+
+        let gripOffset = grab.initialPosition - grab.initialGripPosition
+
+        let targetPosition =
+            currentGripPosition + rotationDelta.act(gripOffset)
+
+        let targetOrientation = simd_normalize(
+            rotationDelta * grab.initialOrientation
+        )
+
+        if grab.instrument === stickEntity {
+            guard let didHitTriangle = moveStick(
+                grab.instrument,
+                to: targetPosition,
+                orientation: targetOrientation,
+                relativeTo: group
+            ) else {
+                return
+            }
+
+            if didHitTriangle && !isTouchingTriangle,
+               let triangleSound {
+                playTriangleSound(
+                    on: triangleEntity,
+                    resource: triangleSound
+                )
+            }
+
+            isTouchingTriangle = didHitTriangle
+        } else if grab.instrument === triangleEntity {
+            grab.instrument.setPosition(
+                targetPosition,
+                relativeTo: group
+            )
+
+            grab.instrument.setOrientation(
+                targetOrientation,
+                relativeTo: group
+            )
+        }
     }
     
     private func instrumentRoot(for entity: Entity) -> Entity? {
