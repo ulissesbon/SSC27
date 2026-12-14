@@ -47,6 +47,9 @@ struct ImmersiveView: View {
     @State private var seenGrabEvents:
         Set<SpatialEventCollection.Event.ID> = []
     
+    private static let instrumentInvitationText =
+        "Hoje, o convite é para você experimentar o triângulo."
+    
     private let introductionBlocks: [String] = [
         // Welcome
         "Pode chegar.",
@@ -64,7 +67,7 @@ struct ImmersiveView: View {
         // Instrument invitation
         "No forró pé de serra, sanfona, zabumba e triângulo",
         "formam um conjunto característico.",
-        "Hoje, o convite é para você experimentar o triângulo.",
+        Self.instrumentInvitationText,
 
         // Lesson introduction
         "Já conhece esse som?",
@@ -79,10 +82,12 @@ struct ImmersiveView: View {
             content.add(instruments)
             
             let stick = stickEntity
+            stick.isEnabled = false
             stick.position = [0.15, 1.5, -0.45]
             instruments.addChild(stick)
-            
+
             let triangle = triangleEntity
+            triangle.isEnabled = false
             triangle.position = [-0.20, 1.5, -0.45]
             instruments.addChild(triangle)
             
@@ -156,6 +161,11 @@ struct ImmersiveView: View {
 
             narrator.speak(introductionBlocks) { text in
                 welcomeCaption = text
+
+                if text == Self.instrumentInvitationText {
+                    triangleEntity.isEnabled = true
+                    stickEntity.isEnabled = true
+                }
             }
         }
         .onDisappear {
@@ -163,6 +173,8 @@ struct ImmersiveView: View {
                 controller.stop()
             }
             narrator.stop()
+            triangleEntity.isEnabled = false
+            stickEntity.isEnabled = false
             hasStartedIntroduction = false
             welcomeCaption = ""
             isEnvironmentReady = false
