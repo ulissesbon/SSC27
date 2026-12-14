@@ -8,6 +8,7 @@
 import SwiftUI
 import RealityKit
 import simd
+import ARKit
 
 struct ImmersiveView: View {
     @Environment(AppModel.self) private var appModel
@@ -21,6 +22,8 @@ struct ImmersiveView: View {
         let initialGripPosition: SIMD3<Float>
         let initialGripOrientation: simd_quatf?
     }
+    
+    @State private var handSession = ARKitSession()
     
     @State private var playbackControllers: [AudioPlaybackController] = []
     @State private var initialStickPosition: SIMD3<Float>? = nil
@@ -44,11 +47,11 @@ struct ImmersiveView: View {
             content.add(instruments)
             
             let stick = stickEntity
-            stick.position = [0.15, 1.2, -0.45]
+            stick.position = [0.15, 1.5, -0.45]
             instruments.addChild(stick)
             
             let triangle = triangleEntity
-            triangle.position = [-0.15, 1.2, -0.45]
+            triangle.position = [-0.20, 1.5, -0.45]
             instruments.addChild(triangle)
             
             triangle.components.set(SpatialAudioComponent(gain: -6))
@@ -59,8 +62,21 @@ struct ImmersiveView: View {
             } catch {
                 print("Failed to load triangle sound: ", error)
             }
+            
+            do {
+                let environment = try await Entity(
+                    named: "ForroEnvironment",
+                    in: .main
+                )
+                content.add(environment)
+            } catch {
+                print("Failed to load environment:", error)
+            }
         }
         .gesture(instrumentGesture)
+        .task {
+            await trackLeftHandPinch()
+        }
         .onChange(of: appModel.isDamped) { _, isDamped in
             if isDamped {
                 dampActiveSounds()
@@ -80,6 +96,9 @@ struct ImmersiveView: View {
             isTouchingTriangle = false
             initialTrianglePosition = nil
             initialTriangleOrientation = nil
+            
+            handSession.stop()
+            appModel.isDamped = false
         }
     }
     
@@ -151,6 +170,55 @@ struct ImmersiveView: View {
             }
     }
     
+    private func trackLeftHandPinch() async {
+        guard HandTrackingProvider.isSupported else {
+            print("Hand tracking is unavailable.")
+            return
+        }
+
+        let handTracking = HandTrackingProvider()
+
+        do {
+            try await handSession.run([handTracking])
+            print("Hand tracking started.")
+            
+            for await update in handTracking.anchorUpdates {
+                guard !Task.isCancelled else { break }
+
+                let hand = update.anchor
+                guard hand.chirality == .left else { continue }
+
+                guard update.event != .removed,
+                      hand.isTracked,
+                      let skeleton = hand.handSkeleton else {
+                    appModel.isDamped = false
+                    continue
+                }
+
+                let thumb = skeleton.joint(.thumbTip)
+                let index = skeleton.joint(.indexFingerTip)
+
+                guard thumb.isTracked, index.isTracked else {
+                    appModel.isDamped = false
+                    continue
+                }
+
+                let thumbPosition = thumb.anchorFromJointTransform.columns.3
+                let indexPosition = index.anchorFromJointTransform.columns.3
+
+                let distance = simd_distance(thumbPosition, indexPosition)
+
+                let threshold: Float = appModel.isDamped ? 0.03 : 0.02
+                appModel.isDamped = distance < threshold
+            }
+
+            appModel.isDamped = false
+            
+        } catch {
+            print("Failed to start hand tracking:", error)
+        }
+    }
+    
     private var instrumentGesture: some Gesture {
         SpatialEventGesture()
             .targetedToAnyEntity()
@@ -191,13 +259,14 @@ struct ImmersiveView: View {
     ) {
         guard event.phase == .active,
               event.kind == .directPinch,
+              event.chirality == .right,
               activeGrabs[event.id] == nil,
               let target = event.targetedEntity,
               let instrument = instrumentRoot(for: target),
+              instrument === stickEntity,
               let group = instrument.parent else {
             return
         }
-
         guard !activeGrabs.values.contains(where: {
             $0.instrument === instrument
         }) else {
@@ -268,36 +337,24 @@ struct ImmersiveView: View {
             rotationDelta * grab.initialOrientation
         )
 
-        if grab.instrument === stickEntity {
-            guard let didHitTriangle = moveStick(
-                grab.instrument,
-                to: targetPosition,
-                orientation: targetOrientation,
-                relativeTo: group
-            ) else {
-                return
-            }
+        guard let didHit = moveInstrument(
+            grab.instrument,
+            to: targetPosition,
+            orientation: targetOrientation,
+            relativeTo: group
+        ) else {
+            return
+        }
 
-            if didHitTriangle && !isTouchingTriangle,
-               let triangleSound {
-                playTriangleSound(
-                    on: triangleEntity,
-                    resource: triangleSound
-                )
-            }
-
-            isTouchingTriangle = didHitTriangle
-        } else if grab.instrument === triangleEntity {
-            grab.instrument.setPosition(
-                targetPosition,
-                relativeTo: group
-            )
-
-            grab.instrument.setOrientation(
-                targetOrientation,
-                relativeTo: group
+        if didHit && !isTouchingTriangle,
+           let triangleSound {
+            playTriangleSound(
+                on: triangleEntity,
+                resource: triangleSound
             )
         }
+
+        isTouchingTriangle = didHit
     }
     
     private func instrumentRoot(for entity: Entity) -> Entity? {

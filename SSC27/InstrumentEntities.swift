@@ -116,80 +116,93 @@ func makeTriangle() -> Entity {
 }
 
 @MainActor
-func moveStick(
-    _ stick: Entity,
+func moveInstrument(
+    _ instrument: Entity,
     to targetPosition: SIMD3<Float>,
     orientation targetOrientation: simd_quatf,
     relativeTo group: Entity
 ) -> Bool? {
     
-    guard let triangle = group.findEntity(named: "Triangle") else { return nil }
-    
-    let stickBounds = stick.visualBounds(relativeTo: stick)
-    
-    let halfLength = stickBounds.extents.y * 0.5
-    
-    let stickRadius = max(
-        stickBounds.extents.x,
-        stickBounds.extents.z
-    ) * 0.5
-    
-    let rodEntities = triangle.children.compactMap{
-        $0 as? ModelEntity
+    guard let stick = group.findEntity(named: "Stick"),
+          let triangle = group.findEntity(named: "Triangle") else {
+        return nil
     }
-    
-    let rods = rodEntities.map { rod in
-        let bounds = rod.visualBounds(relativeTo: rod)
-        let rodHalfLenght = bounds.extents.y * 0.5
-        
-        let rodRadius = max(
-            bounds.extents.x,
-            bounds.extents.z
-        ) * 0.5
-        
-        let clearance = stickRadius + rodRadius + 0.0005
-        
-        let start = rod.convert(position: [0, -rodHalfLenght, 0], to: group)
-        let end = rod.convert(position: [0, rodHalfLenght, 0], to: group)
-        
-        return (
-            start: start,
-            end: end,
-            clearance: clearance
+
+    let obstacle: Entity
+
+    if instrument === stick {
+        obstacle = triangle
+    } else if instrument === triangle {
+        obstacle = stick
+    } else {
+        return nil
+    }
+
+    let movingSegments = collisionSegments(
+        for: instrument,
+        relativeTo: instrument
+    )
+
+    let obstacleSegments = collisionSegments(
+        for: obstacle,
+        relativeTo: group
+    )
+
+    let pairs = movingSegments.flatMap { moving in
+        obstacleSegments.map { fixed in
+            (
+                moving: moving,
+                fixed: fixed,
+                clearance: moving.radius + fixed.radius + 0.0005
+            )
+        }
+    }
+
+    let rotationRadius = movingSegments.reduce(Float(0)) {
+        radius, segment in
+
+        max(
+            radius,
+            max(
+                simd_length(segment.start),
+                simd_length(segment.end)
+            )
         )
     }
-    
+
     func distances(
         at position: SIMD3<Float>,
         orientation: simd_quatf
     ) -> [Float] {
-        let offset = orientation.act(
-            SIMD3<Float>(0, halfLength, 0)
-        )
+        pairs.map { pair in
+            let movingStart =
+                position + orientation.act(pair.moving.start)
 
-        return rods.map { rod in
-            distanceBetweenSegments(
-                position - offset,
-                position + offset,
-                rod.start,
-                rod.end
+            let movingEnd =
+                position + orientation.act(pair.moving.end)
+
+            return distanceBetweenSegments(
+                movingStart,
+                movingEnd,
+                pair.fixed.start,
+                pair.fixed.end
             )
         }
     }
     
-    var position = stick.position(relativeTo: group)
-    var orientation = stick.orientation(relativeTo: group)
-
+    var position = instrument.position(relativeTo: group)
+    var orientation = instrument.orientation(relativeTo: group)
+    
     var currentDistances = distances(
         at: position,
         orientation: orientation
     )
 
     func allows(_ candidateDistances: [Float]) -> Bool {
-        for index in rods.indices {
+        for index in pairs.indices {
             let candidate = candidateDistances[index]
             let previous = currentDistances[index]
-            let clearance = rods[index].clearance
+            let clearance = pairs[index].clearance
 
             if candidate < clearance && candidate < previous {
                 return false
@@ -213,7 +226,7 @@ func moveStick(
         return nil
     }
 
-    let travel = simd_length(displacement) + angle * halfLength
+    let travel = simd_length(displacement) + angle * rotationRadius
     let stepCount = max(1, Int(ceil(travel / 0.001)))
 
     let positionStep = displacement / Float(stepCount)
@@ -269,8 +282,8 @@ func moveStick(
         }
     }
 
-    stick.setPosition(position, relativeTo: group)
-    stick.setOrientation(orientation, relativeTo: group)
+    instrument.setPosition(position, relativeTo: group)
+    instrument.setOrientation(orientation, relativeTo: group)
 
     return didHitTriangle
     
@@ -315,6 +328,50 @@ func moveStick(
 //    stick.setOrientation(targetOrientation, relativeTo: group)
 //    
 //    return false
+}
+
+@MainActor
+private func collisionSegments(
+    for instrument: Entity,
+    relativeTo reference: Entity
+) -> [
+    (
+        start: SIMD3<Float>,
+        end: SIMD3<Float>,
+        radius: Float
+    )
+] {
+    let parts: [ModelEntity]
+
+    if let model = instrument as? ModelEntity {
+        parts = [model]
+    } else {
+        parts = instrument.children.compactMap {
+            $0 as? ModelEntity
+        }
+    }
+
+    return parts.map { part in
+        let bounds = part.visualBounds(relativeTo: part)
+        let halfLength = bounds.extents.y * 0.5
+
+        let radius = max(
+            bounds.extents.x,
+            bounds.extents.z
+        ) * 0.5
+
+        let start = part.convert(
+            position: [0, -halfLength, 0],
+            to: reference
+        )
+
+        let end = part.convert(
+            position: [0, halfLength, 0],
+            to: reference
+        )
+
+        return (start: start, end: end, radius: radius)
+    }
 }
 
 private func distanceFromPointToSegment(
