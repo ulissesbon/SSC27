@@ -28,6 +28,9 @@ struct ImmersiveView: View {
     @State private var isEnvironmentReady = false
     @State private var welcomeCaption = ""
     
+    @State private var narrator = ExperienceNarrator()
+    @State private var hasStartedIntroduction = false
+    
     @State private var playbackControllers: [AudioPlaybackController] = []
     @State private var initialStickPosition: SIMD3<Float>? = nil
     @State private var triangleSound: AudioFileResource? = nil
@@ -43,6 +46,32 @@ struct ImmersiveView: View {
         [SpatialEventCollection.Event.ID: GrabState] = [:]
     @State private var seenGrabEvents:
         Set<SpatialEventCollection.Event.ID> = []
+    
+    private let introductionBlocks: [String] = [
+        // Welcome
+        "Pode chegar.",
+        "Este alpendre é um convite para um encontro de forró, aqui e agora.",
+
+        // Cultural context
+        "Com raízes no Nordeste brasileiro, o forró reúne música, dança e convivência.",
+        "Quem toca, canta, dança e ensina ajuda essa cultura a continuar.",
+
+        // Imagination and affection
+        "Imagine amigos e vizinhos chegando,",
+        "uma conversa virando dança, a alegria de estar junto.",
+        "Saberes passam entre gerações e ganham vida em novos encontros.",
+
+        // Instrument invitation
+        "No forró pé de serra, sanfona, zabumba e triângulo",
+        "formam um conjunto característico.",
+        "Hoje, o convite é para você experimentar o triângulo.",
+
+        // Lesson introduction
+        "Já conhece esse som?",
+        "Ou vai descobrir agora?",
+        "Você pode começar do seu jeito.",
+        "Vamos ouvir o triângulo e aprender os primeiros movimentos."
+    ]
     
     var body: some View {
         RealityView { content, attachments in
@@ -80,7 +109,6 @@ struct ImmersiveView: View {
                     content.add(caption)
                 }
 
-                welcomeCaption = "Pode chegar."
                 isEnvironmentReady = true
             } catch {
                 print("Failed to load environment:", error)
@@ -120,13 +148,22 @@ struct ImmersiveView: View {
             }
         }
         .onChange(of: isEnvironmentReady) { _, isReady in
-            guard isReady else { return }
-            print("Environment ready — welcome can start.")
+            guard isReady, !hasStartedIntroduction else {
+                return
+            }
+
+            hasStartedIntroduction = true
+
+            narrator.speak(introductionBlocks) { text in
+                welcomeCaption = text
+            }
         }
         .onDisappear {
             for controller in playbackControllers{
                 controller.stop()
             }
+            narrator.stop()
+            hasStartedIntroduction = false
             welcomeCaption = ""
             isEnvironmentReady = false
             activeGrabs.removeAll()
