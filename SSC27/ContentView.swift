@@ -18,12 +18,6 @@ struct ContentView: View {
             
             ToggleImmersiveSpaceButton()
             
-            Button {
-                appModel.isDamped.toggle()
-            } label: {
-                Text(appModel.isDamped ? "Release triangle" : "Damp triangle")
-            }
-            .disabled(appModel.immersiveSpaceState != .open)
         }
         .padding(32)
     }
