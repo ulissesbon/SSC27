@@ -25,6 +25,9 @@ struct ImmersiveView: View {
     
     @State private var handSession = ARKitSession()
     
+    @State private var isEnvironmentReady = false
+    @State private var welcomeCaption = ""
+    
     @State private var playbackControllers: [AudioPlaybackController] = []
     @State private var initialStickPosition: SIMD3<Float>? = nil
     @State private var triangleSound: AudioFileResource? = nil
@@ -42,7 +45,7 @@ struct ImmersiveView: View {
         Set<SpatialEventCollection.Event.ID> = []
     
     var body: some View {
-        RealityView { content in
+        RealityView { content, attachments in
             let instruments = Entity()
             content.add(instruments)
             
@@ -69,24 +72,63 @@ struct ImmersiveView: View {
                     in: .main
                 )
                 content.add(environment)
+                
+                guard !Task.isCancelled else { return }
+
+                if let caption = attachments.entity(for: "welcome-caption") {
+                    caption.position = [0, 1.15, -1.0]
+                    content.add(caption)
+                }
+
+                welcomeCaption = "Pode chegar."
+                isEnvironmentReady = true
             } catch {
                 print("Failed to load environment:", error)
+            }
+        } attachments: {
+            Attachment(id: "welcome-caption") {
+                VStack(spacing: 16) {
+                    Text(welcomeCaption)
+                        .font(.title2)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(20)
+                        .frame(width: 560)
+                        .glassBackgroundEffect()
+                        .opacity(welcomeCaption.isEmpty ? 0 : 1)
+
+                    ToggleImmersiveSpaceButton()
+                }
             }
         }
         .gesture(instrumentGesture)
         .task {
+            print("Hand tracking task entered.")
+
             await trackLeftHandPinch()
+
+            print(
+                "Hand tracking task ended. Cancelled:",
+                Task.isCancelled
+            )
         }
         .onChange(of: appModel.isDamped) { _, isDamped in
+            print("Left-hand damping:", isDamped ? "ON" : "OFF")
+
             if isDamped {
                 dampActiveSounds()
             }
+        }
+        .onChange(of: isEnvironmentReady) { _, isReady in
+            guard isReady else { return }
+            print("Environment ready — welcome can start.")
         }
         .onDisappear {
             for controller in playbackControllers{
                 controller.stop()
             }
-            
+            welcomeCaption = ""
+            isEnvironmentReady = false
             activeGrabs.removeAll()
             seenGrabEvents.removeAll()
             
@@ -179,6 +221,8 @@ struct ImmersiveView: View {
         let handTracking = HandTrackingProvider()
 
         do {
+            print("Starting hand tracking session...")
+
             try await handSession.run([handTracking])
             print("Hand tracking started.")
             

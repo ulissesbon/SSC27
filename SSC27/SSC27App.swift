@@ -13,7 +13,7 @@ struct SSC27App: App {
     @State private var appModel = AppModel()
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main-window") {
             ContentView()
                 .environment(appModel)
         }
